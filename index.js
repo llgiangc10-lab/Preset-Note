@@ -1,7 +1,7 @@
 import { extension_settings } from "../../../extensions.js";
 import { oai_settings } from "../../../openai.js";
 import { getPresetManager } from "../../../preset-manager.js";
-import { saveSettingsDebounced } from "../../../../script.js";
+import { eventSource, event_types, saveSettingsDebounced } from "../../../../script.js";
 
 const MODULE_NAME = "prompt_module_notes";
 
@@ -109,7 +109,6 @@ function openPopover(anchorBtn, identifier, promptName) {
     popover.appendChild(footer);
     document.body.appendChild(popover);
 
-    // Tính vị trí bám sát nút ? và không bị tràn màn hình
     const rect = anchorBtn.getBoundingClientRect();
     const popRect = popover.getBoundingClientRect();
     const margin = 12;
@@ -128,7 +127,6 @@ function openPopover(anchorBtn, identifier, promptName) {
     popover.style.top = `${top}px`;
     popover.style.left = `${left}px`;
 
-    // Bấm ra ngoài thì đóng popover
     setTimeout(() => {
         $(document).on("mousedown.pmPopover touchstart.pmPopover", (e) => {
             if (!$(e.target).closest("#pm-note-popover, .pm-note-btn").length) {
@@ -162,7 +160,7 @@ function openEditModal(identifier, promptName) {
     `;
 
     $("body").append(modalHtml);
-    const $textarea = $("#pm-note-textarea");
+    const $textarea =$("#pm-note-textarea");
     $textarea.val(currentNote).focus();
 
     const close = () => $("#pm-note-modal-overlay").remove();
@@ -188,55 +186,69 @@ function removeAllButtons() {
     document.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
 }
 
+let isInjecting = false;
 function injectButtons() {
-    const settings = getSettings();
-    if (!settings.enabled) {
-        removeAllButtons();
-        return;
-    }
+    if (isInjecting) return;
+    isInjecting = true;
 
-    const list = document.getElementById("completion_prompt_manager_list");
-    if (!list) return;
-
-    const items = list.querySelectorAll("li.completion_prompt_manager_prompt");
-
-    items.forEach((item) => {
-        const identifier = item.getAttribute("data-pm-identifier");
-        if (!identifier) return;
-
-        const nameContainer = item.querySelector(".completion_prompt_manager_prompt_name");
-        if (!nameContainer) return;
-
-        const noteText = getNote(identifier);
-        const hasNote = Boolean(noteText);
-        let btn = nameContainer.querySelector(".pm-note-btn");
-
-        if (settings.hideEmpty && !hasNote) {
-            if (btn) btn.remove();
+    try {
+        const settings = getSettings();
+        if (!settings.enabled) {
+            removeAllButtons();
             return;
         }
 
-        if (!btn) {
-            btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "pm-note-btn";
-            btn.textContent = "?";
+        const list = document.getElementById("completion_prompt_manager_list");
+        if (!list) return;
 
-            btn.addEventListener("click", (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const clone = nameContainer.cloneNode(true);
-                clone.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
-                const promptName = clone.textContent.trim() || identifier;
-                openPopover(btn, identifier, promptName);
-            });
+        const items = list.querySelectorAll("li.completion_prompt_manager_prompt");
 
-            nameContainer.appendChild(btn);
-        }
+        items.forEach((item) => {
+            const identifier = item.getAttribute("data-pm-identifier");
+            if (!identifier) return;
 
-        btn.classList.toggle("has-note", hasNote);
-        btn.title = hasNote ? "View note" : "Add note";
-    });
+            const nameContainer = item.querySelector(".completion_prompt_manager_prompt_name");
+            if (!nameContainer) return;
+
+            const noteText = getNote(identifier);
+            const hasNote = Boolean(noteText);
+            let btn = nameContainer.querySelector(".pm-note-btn");
+
+            if (settings.hideEmpty && !hasNote) {
+                if (btn) btn.remove();
+                return;
+            }
+
+            if (!btn) {
+                btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "pm-note-btn";
+                btn.textContent = "?";
+
+                btn.addEventListener("click", (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const clone = nameContainer.cloneNode(true);
+                    clone.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
+                    const promptName = clone.textContent.trim() || identifier;
+                    openPopover(btn, identifier, promptName);
+                });
+
+                nameContainer.appendChild(btn);
+            }
+
+            btn.classList.toggle("has-note", hasNote);
+            btn.title = hasNote ? "View note" : "Add note";
+        });
+    } finally {
+        isInjecting = false;
+    }
+}
+
+let injectTimer = null;
+function scheduleInject() {
+    clearTimeout(injectTimer);
+    injectTimer = setTimeout(injectButtons, 100);
 }
 
 function addSettingsUI() {
@@ -288,86 +300,4 @@ function addSettingsUI() {
     });
 
     $("#pm-autosave-toggle").on("change", function () {
-        getSettings().autoSavePreset = this.checked;
-        saveSettingsDebounced();
-    });
-
-    $("#pm-export-notes").on("click", () => {
-        if (!Array.isArray(oai_settings?.prompts)) return;
-        const map = {};
-        oai_settings.prompts.forEach((p) => {
-            if (p.identifier && typeof p.note === "string" && p.note.trim()) {
-                map[p.identifier] = p.note;
-            }
-        });
-        const blob = new Blob([JSON.stringify(map, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "preset-module-notes.json";
-        a.click();
-        URL.revokeObjectURL(url);
-    });
-
-    $("#pm-import-notes").on("click", () => $("#pm-import-file").click());
-
-    $("#pm-import-file").on("change", function (e) {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = async (ev) => {
-            try {
-                const parsed = JSON.parse(ev.target.result);
-                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-                    toastr.error("Invalid JSON format.");
-                    return;
-                }
-                let count = 0;
-                (oai_settings?.prompts || []).forEach((p) => {
-                    if (p.identifier && typeof parsed[p.identifier] === "string") {
-                        p.note = parsed[p.identifier].trim();
-                        count++;
-                    }
-                });
-                await persistToPreset();
-                injectButtons();
-                toastr.success(`Imported notes for ${count} module(s).`);
-            } catch (err) {
-                toastr.error("Failed to parse JSON: " + err.message);
-            }
-        };
-        reader.readAsText(file);
-        $(this).val("");
-    });
-
-    $("#pm-clear-notes").on("click", async () => {
-        if (!confirm("Clear all notes in the current preset?")) return;
-        (oai_settings?.prompts || []).forEach((p) => {
-            delete p.note;
-        });
-        await persistToPreset();
-        injectButtons();
-        toastr.success("Cleared all notes in the current preset.");
-    });
-}
-
-jQuery(async () => {
-    getSettings();
-    addSettingsUI();
-
-    const observer = new MutationObserver(() => {
-        injectButtons();
-    });
-
-    const startObserving = () => {
-        const target = document.getElementById("completion_prompt_manager_list");
-        if (target) {
-            observer.observe(target, { childList: true, subtree: true });
-            injectButtons();
-        } else {
-            setTimeout(startObserving, 1000);
-        }
-    };
-
-    startObserving();
-});
+        get
