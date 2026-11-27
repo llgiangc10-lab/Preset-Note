@@ -21,6 +21,15 @@ function scheduleInject() {
     }, 80);
 }
 
+// Chặn sự kiện chạm/click lọt ra ngoài làm SillyTavern đóng bảng Preset
+function blockDrawerClose(element) {
+    ["mousedown", "mouseup", "pointerdown", "touchstart", "click"].forEach((evt) => {
+        element.addEventListener(evt, (e) => {
+            e.stopPropagation();
+        });
+    });
+}
+
 function getSettings() {
     if (!extension_settings[MODULE_NAME]) {
         extension_settings[MODULE_NAME] = { ...DEFAULT_SETTINGS };
@@ -78,8 +87,8 @@ async function saveNote(identifier, text) {
 
 function closePopover() {
     $("#pm-note-popover").remove();
-    $(document).off("mousedown.pmPopover touchstart.pmPopover");
-    $(window).off("resize.pmPopover scroll.pmPopover");
+    $(document).off("mousedown.pmPopover touchstart.pmPopover pointerdown.pmPopover");
+    $(window).off("resize.pmPopover");
 }
 
 function openPopover(anchorBtn, identifier, promptName) {
@@ -94,6 +103,7 @@ function openPopover(anchorBtn, identifier, promptName) {
     const popover = document.createElement("div");
     popover.id = "pm-note-popover";
     popover.dataset.identifier = identifier;
+    blockDrawerClose(popover);
 
     const body = document.createElement("div");
     body.className = "pm-popover-body" + (noteText ? "" : " pm-popover-empty");
@@ -138,7 +148,7 @@ function openPopover(anchorBtn, identifier, promptName) {
     popover.style.left = `${left}px`;
 
     setTimeout(() => {
-        $(document).on("mousedown.pmPopover touchstart.pmPopover", (e) => {
+        $(document).on("mousedown.pmPopover touchstart.pmPopover pointerdown.pmPopover", (e) => {
             if (!$(e.target).closest("#pm-note-popover, .pm-note-btn").length) {
                 closePopover();
             }
@@ -170,8 +180,12 @@ function openEditModal(identifier, promptName) {
     `;
 
     $("body").append(modalHtml);
+
+    const overlayEl = document.getElementById("pm-note-modal-overlay");
+    blockDrawerClose(overlayEl);
+
     const $textarea = $("#pm-note-textarea");
-    $textarea.val(currentNote).focus();
+    $textarea.val(currentNote);
 
     const close = () => $("#pm-note-modal-overlay").remove();
 
@@ -230,6 +244,7 @@ function injectButtons() {
             btn.className = "pm-note-btn";
             btn.textContent = "?";
 
+            blockDrawerClose(btn);
             btn.addEventListener("click", (e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -368,7 +383,6 @@ jQuery(async () => {
     });
 
     const startObserving = () => {
-        // Bám vào khung cha cố định thay vì thẻ ul bên trong
         const container =
             document.getElementById("completion_prompt_manager") ||
             document.getElementById("openai_settings");
@@ -383,14 +397,12 @@ jQuery(async () => {
 
     startObserving();
 
-    // Tự chạy lại khi SillyTavern load xong hoặc đổi Preset
     if (eventSource && event_types) {
         if (event_types.APP_READY) eventSource.on(event_types.APP_READY, scheduleInject);
         if (event_types.OAI_PRESET_CHANGED_AFTER) eventSource.on(event_types.OAI_PRESET_CHANGED_AFTER, scheduleInject);
         if (event_types.SETTINGS_UPDATED) eventSource.on(event_types.SETTINGS_UPDATED, scheduleInject);
     }
 
-    // Dự phòng thêm sau khi trang vừa load xong
     setTimeout(scheduleInject, 1000);
     setTimeout(scheduleInject, 2500);
 });
