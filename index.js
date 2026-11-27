@@ -21,7 +21,6 @@ function scheduleInject() {
     }, 80);
 }
 
-// Chặn sự kiện chạm/click lọt ra ngoài làm SillyTavern đóng bảng Preset
 function blockDrawerClose(element) {
     ["mousedown", "mouseup", "pointerdown", "touchstart", "click"].forEach((evt) => {
         element.addEventListener(evt, (e) => {
@@ -42,9 +41,16 @@ function getSettings() {
     return extension_settings[MODULE_NAME];
 }
 
+// Lấy mảng prompts đang chạy thực tế
+function getActivePrompts() {
+    const ctxPrompts = window.SillyTavern?.getContext?.()?.chatCompletionSettings?.prompts;
+    if (Array.isArray(ctxPrompts)) return ctxPrompts;
+    if (Array.isArray(oai_settings?.prompts)) return oai_settings.prompts;
+    return [];
+}
+
 function findPrompt(identifier) {
-    if (!oai_settings || !Array.isArray(oai_settings.prompts)) return null;
-    return oai_settings.prompts.find((p) => p.identifier === identifier) || null;
+    return getActivePrompts().find((p) => p.identifier === identifier) || null;
 }
 
 function getNote(identifier) {
@@ -59,18 +65,42 @@ async function persistToPreset() {
     try {
         const presetManager = getPresetManager("openai");
         const currentPreset = presetManager?.getSelectedPresetName();
-        if (presetManager && currentPreset) {
-            await presetManager.savePreset(currentPreset);
+        if (!presetManager || !currentPreset) return;
+
+        // Lấy object JSON hiện tại của Preset và đồng bộ trường note vào đó
+        const presetData = presetManager.getCompletionPresetByName?.(currentPreset);
+        const activePrompts = getActivePrompts();
+
+        if (presetData && Array.isArray(presetData.prompts)) {
+            const noteMap = new Map();
+            activePrompts.forEach((p) => {
+                if (p.identifier && typeof p.note === "string" && p.note.trim()) {
+                    noteMap.set(p.identifier, p.note);
+                }
+            });
+
+            presetData.prompts.forEach((p) => {
+                if (noteMap.has(p.identifier)) {
+                    p.note = noteMap.get(p.identifier);
+                } else {
+                    delete p.note;
+                }
+            });
+
+            await presetManager.savePreset(currentPreset, presetData);
+        } else {
+            await presetManager.savePreset(currentPreset, oai_settings);
         }
     } catch (err) {
         console.warn("[Prompt Module Notes] Failed to auto-save preset:", err);
+        toastr.warning("Note saved in session, but failed to write to Preset JSON.");
     }
 }
 
 async function saveNote(identifier, text) {
     const prompt = findPrompt(identifier);
     if (!prompt) {
-        toastr.error("Prompt module not found in the active preset.");
+        toastr.error(`Prompt module "${identifier}" not found in active preset.`);
         return;
     }
 
@@ -83,6 +113,7 @@ async function saveNote(identifier, text) {
 
     await persistToPreset();
     injectButtons();
+    toastr.success(trimmed ? "Note saved!" : "Note deleted!");
 }
 
 function closePopover() {
@@ -316,9 +347,9 @@ function addSettingsUI() {
     });
 
     $("#pm-export-notes").on("click", () => {
-        if (!Array.isArray(oai_settings?.prompts)) return;
+        const prompts = getActivePrompts();
         const map = {};
-        oai_settings.prompts.forEach((p) => {
+        prompts.forEach((p) => {
             if (p.identifier && typeof p.note === "string" && p.note.trim()) {
                 map[p.identifier] = p.note;
             }
@@ -346,7 +377,7 @@ function addSettingsUI() {
                     return;
                 }
                 let count = 0;
-                (oai_settings?.prompts || []).forEach((p) => {
+                getActivePrompts().forEach((p) => {
                     if (p.identifier && typeof parsed[p.identifier] === "string") {
                         p.note = parsed[p.identifier].trim();
                         count++;
@@ -365,7 +396,7 @@ function addSettingsUI() {
 
     $("#pm-clear-notes").on("click", async () => {
         if (!confirm("Clear all notes in the current preset?")) return;
-        (oai_settings?.prompts || []).forEach((p) => {
+        getActivePrompts().forEach((p) => {
             delete p.note;
         });
         await persistToPreset();
