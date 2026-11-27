@@ -1,3 +1,4 @@
+/* Nút chấm hỏi cạnh tên module */
 .pm-note-btn {
     display: inline-flex;
     align-items: center;
@@ -12,10 +13,11 @@
     font-size: 11px;
     font-weight: bold;
     cursor: pointer;
-    opacity: 0.55;
+    opacity: 0.5;
     transition: all 0.15s ease;
     vertical-align: middle;
     flex-shrink: 0;
+    padding: 0;
 }
 
 .pm-note-btn:hover {
@@ -31,7 +33,65 @@
     color: #fff;
 }
 
-/* Modal chỉnh sửa note */
+/* Popover bám theo nút ? */
+#pm-note-popover {
+    position: fixed;
+    z-index: 99990;
+    max-width: min(360px, calc(100vw - 24px));
+    min-width: 180px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--SmartThemeBlurTintColor, #1e1e24);
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    color: var(--SmartThemeBodyColor, #eee);
+    font-size: 13px;
+    line-height: 1.45;
+    box-sizing: border-box;
+    animation: pmFadeIn 0.12s ease-out;
+}
+
+@keyframes pmFadeIn {
+    from { opacity: 0; transform: translateY(-3px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.pm-popover-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.pm-popover-empty {
+    font-style: italic;
+    opacity: 0.6;
+}
+
+.pm-popover-footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 6px;
+}
+
+/* Nút cây bút không màu ở cuối note */
+.pm-popover-edit-btn {
+    background: transparent;
+    border: none;
+    color: var(--SmartThemeBodyColor, #ccc);
+    opacity: 0.65;
+    cursor: pointer;
+    padding: 2px 4px;
+    font-size: 12px;
+    line-height: 1;
+    transition: opacity 0.15s ease;
+}
+
+.pm-popover-edit-btn:hover {
+    opacity: 1;
+}
+
+/* Modal chỉnh sửa nổi giữa màn hình */
 #pm-note-modal-overlay {
     position: fixed;
     inset: 0;
@@ -49,7 +109,7 @@
     width: 90%;
     max-width: 480px;
     padding: 16px;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -59,6 +119,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
     font-weight: bold;
     font-size: 15px;
     color: var(--SmartThemeBodyColor, #eee);
@@ -68,6 +129,7 @@
     font-size: 11px;
     opacity: 0.6;
     font-family: monospace;
+    flex-shrink: 0;
 }
 
 #pm-note-textarea {
@@ -88,4 +150,20 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+}
+
+/* Khu vực cài đặt trong tab Extensions */
+.pm-settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 6px 0;
+    gap: 10px;
+}
+
+.pm-settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
 }
