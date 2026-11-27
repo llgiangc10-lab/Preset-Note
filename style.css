@@ -1,0 +1,91 @@
+.pm-note-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    margin-left: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--SmartThemeBorderColor, #666);
+    background: transparent;
+    color: var(--SmartThemeBodyColor, #aaa);
+    font-size: 11px;
+    font-weight: bold;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: all 0.15s ease;
+    vertical-align: middle;
+    flex-shrink: 0;
+}
+
+.pm-note-btn:hover {
+    opacity: 1;
+    border-color: var(--SmartThemeQuoteColor, #4da6ff);
+    color: var(--SmartThemeQuoteColor, #4da6ff);
+}
+
+.pm-note-btn.has-note {
+    opacity: 1;
+    background: var(--SmartThemeQuoteColor, #4da6ff);
+    border-color: var(--SmartThemeQuoteColor, #4da6ff);
+    color: #fff;
+}
+
+/* Modal chỉnh sửa note */
+#pm-note-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    z-index: 99999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#pm-note-modal {
+    background: var(--SmartThemeBlurTintColor, #1e1e24);
+    border: 1px solid var(--SmartThemeBorderColor, #444);
+    border-radius: 10px;
+    width: 90%;
+    max-width: 480px;
+    padding: 16px;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#pm-note-modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: bold;
+    font-size: 15px;
+    color: var(--SmartThemeBodyColor, #eee);
+}
+
+#pm-note-modal-id {
+    font-size: 11px;
+    opacity: 0.6;
+    font-family: monospace;
+}
+
+#pm-note-textarea {
+    width: 100%;
+    min-height: 150px;
+    padding: 10px;
+    border-radius: 6px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    background: var(--SmartThemeChatTintColor, #141418);
+    color: var(--SmartThemeBodyColor, #eee);
+    resize: vertical;
+    font-family: inherit;
+    font-size: 13px;
+    box-sizing: border-box;
+}
+
+#pm-note-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
