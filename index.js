@@ -11,6 +11,16 @@ const DEFAULT_SETTINGS = {
     autoSavePreset: true,
 };
 
+let injectTimer = null;
+
+function scheduleInject() {
+    if (injectTimer) clearTimeout(injectTimer);
+    injectTimer = setTimeout(() => {
+        injectTimer = null;
+        injectButtons();
+    }, 80);
+}
+
 function getSettings() {
     if (!extension_settings[MODULE_NAME]) {
         extension_settings[MODULE_NAME] = { ...DEFAULT_SETTINGS };
@@ -160,7 +170,7 @@ function openEditModal(identifier, promptName) {
     `;
 
     $("body").append(modalHtml);
-    const $textarea =$("#pm-note-textarea");
+    const $textarea = $("#pm-note-textarea");
     $textarea.val(currentNote).focus();
 
     const close = () => $("#pm-note-modal-overlay").remove();
@@ -186,69 +196,55 @@ function removeAllButtons() {
     document.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
 }
 
-let isInjecting = false;
 function injectButtons() {
-    if (isInjecting) return;
-    isInjecting = true;
+    const settings = getSettings();
+    if (!settings.enabled) {
+        removeAllButtons();
+        return;
+    }
 
-    try {
-        const settings = getSettings();
-        if (!settings.enabled) {
-            removeAllButtons();
+    const list = document.getElementById("completion_prompt_manager_list");
+    if (!list) return;
+
+    const items = list.querySelectorAll("li.completion_prompt_manager_prompt");
+
+    items.forEach((item) => {
+        const identifier = item.getAttribute("data-pm-identifier");
+        if (!identifier) return;
+
+        const nameContainer = item.querySelector(".completion_prompt_manager_prompt_name");
+        if (!nameContainer) return;
+
+        const noteText = getNote(identifier);
+        const hasNote = Boolean(noteText);
+        let btn = nameContainer.querySelector(".pm-note-btn");
+
+        if (settings.hideEmpty && !hasNote) {
+            if (btn) btn.remove();
             return;
         }
 
-        const list = document.getElementById("completion_prompt_manager_list");
-        if (!list) return;
+        if (!btn) {
+            btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "pm-note-btn";
+            btn.textContent = "?";
 
-        const items = list.querySelectorAll("li.completion_prompt_manager_prompt");
+            btn.addEventListener("click", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const clone = nameContainer.cloneNode(true);
+                clone.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
+                const promptName = clone.textContent.trim() || identifier;
+                openPopover(btn, identifier, promptName);
+            });
 
-        items.forEach((item) => {
-            const identifier = item.getAttribute("data-pm-identifier");
-            if (!identifier) return;
+            nameContainer.appendChild(btn);
+        }
 
-            const nameContainer = item.querySelector(".completion_prompt_manager_prompt_name");
-            if (!nameContainer) return;
-
-            const noteText = getNote(identifier);
-            const hasNote = Boolean(noteText);
-            let btn = nameContainer.querySelector(".pm-note-btn");
-
-            if (settings.hideEmpty && !hasNote) {
-                if (btn) btn.remove();
-                return;
-            }
-
-            if (!btn) {
-                btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "pm-note-btn";
-                btn.textContent = "?";
-
-                btn.addEventListener("click", (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const clone = nameContainer.cloneNode(true);
-                    clone.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
-                    const promptName = clone.textContent.trim() || identifier;
-                    openPopover(btn, identifier, promptName);
-                });
-
-                nameContainer.appendChild(btn);
-            }
-
-            btn.classList.toggle("has-note", hasNote);
-            btn.title = hasNote ? "View note" : "Add note";
-        });
-    } finally {
-        isInjecting = false;
-    }
-}
-
-let injectTimer = null;
-function scheduleInject() {
-    clearTimeout(injectTimer);
-    injectTimer = setTimeout(injectButtons, 100);
+        btn.classList.toggle("has-note", hasNote);
+        btn.title = hasNote ? "View note" : "Add note";
+    });
 }
 
 function addSettingsUI() {
@@ -300,4 +296,101 @@ function addSettingsUI() {
     });
 
     $("#pm-autosave-toggle").on("change", function () {
-        get
+        getSettings().autoSavePreset = this.checked;
+        saveSettingsDebounced();
+    });
+
+    $("#pm-export-notes").on("click", () => {
+        if (!Array.isArray(oai_settings?.prompts)) return;
+        const map = {};
+        oai_settings.prompts.forEach((p) => {
+            if (p.identifier && typeof p.note === "string" && p.note.trim()) {
+                map[p.identifier] = p.note;
+            }
+        });
+        const blob = new Blob([JSON.stringify(map, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "preset-module-notes.json";
+        a.click();
+        URL.revokeObjectURL(url);
+    });
+
+    $("#pm-import-notes").on("click", () => $("#pm-import-file").click());
+
+    $("#pm-import-file").on("change", function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+            try {
+                const parsed = JSON.parse(ev.target.result);
+                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                    toastr.error("Invalid JSON format.");
+                    return;
+                }
+                let count = 0;
+                (oai_settings?.prompts || []).forEach((p) => {
+                    if (p.identifier && typeof parsed[p.identifier] === "string") {
+                        p.note = parsed[p.identifier].trim();
+                        count++;
+                    }
+                });
+                await persistToPreset();
+                injectButtons();
+                toastr.success(`Imported notes for ${count} module(s).`);
+            } catch (err) {
+                toastr.error("Failed to parse JSON: " + err.message);
+            }
+        };
+        reader.readAsText(file);
+        $(this).val("");
+    });
+
+    $("#pm-clear-notes").on("click", async () => {
+        if (!confirm("Clear all notes in the current preset?")) return;
+        (oai_settings?.prompts || []).forEach((p) => {
+            delete p.note;
+        });
+        await persistToPreset();
+        injectButtons();
+        toastr.success("Cleared all notes in the current preset.");
+    });
+}
+
+jQuery(async () => {
+    getSettings();
+    addSettingsUI();
+
+    const observer = new MutationObserver(() => {
+        scheduleInject();
+    });
+
+    const startObserving = () => {
+        // Bám vào khung cha cố định thay vì thẻ ul bên trong
+        const container =
+            document.getElementById("completion_prompt_manager") ||
+            document.getElementById("openai_settings");
+
+        if (container) {
+            observer.observe(container, { childList: true, subtree: true });
+            scheduleInject();
+        } else {
+            setTimeout(startObserving, 500);
+        }
+    };
+
+    startObserving();
+
+    // Tự chạy lại khi SillyTavern load xong hoặc đổi Preset
+    if (eventSource && event_types) {
+        if (event_types.APP_READY) eventSource.on(event_types.APP_READY, scheduleInject);
+        if (event_types.OAI_PRESET_CHANGED_AFTER) eventSource.on(event_types.OAI_PRESET_CHANGED_AFTER, scheduleInject);
+        if (event_types.SETTINGS_UPDATED) eventSource.on(event_types.SETTINGS_UPDATED, scheduleInject);
+    }
+
+    // Dự phòng thêm sau khi trang vừa load xong
+    setTimeout(scheduleInject, 1000);
+    setTimeout(scheduleInject, 2500);
+});
