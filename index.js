@@ -1,6 +1,27 @@
+import { extension_settings } from "../../../extensions.js";
 import { oai_settings } from "../../../openai.js";
 import { getPresetManager } from "../../../preset-manager.js";
 import { saveSettingsDebounced } from "../../../../script.js";
+
+const MODULE_NAME = "prompt_module_notes";
+
+const DEFAULT_SETTINGS = {
+    enabled: true,
+    hideEmpty: false,
+    autoSavePreset: true,
+};
+
+function getSettings() {
+    if (!extension_settings[MODULE_NAME]) {
+        extension_settings[MODULE_NAME] = { ...DEFAULT_SETTINGS };
+    }
+    for (const [key, val] of Object.entries(DEFAULT_SETTINGS)) {
+        if (extension_settings[MODULE_NAME][key] === undefined) {
+            extension_settings[MODULE_NAME][key] = val;
+        }
+    }
+    return extension_settings[MODULE_NAME];
+}
 
 function findPrompt(identifier) {
     if (!oai_settings || !Array.isArray(oai_settings.prompts)) return null;
@@ -12,10 +33,25 @@ function getNote(identifier) {
     return prompt && typeof prompt.note === "string" ? prompt.note : "";
 }
 
+async function persistToPreset() {
+    saveSettingsDebounced();
+    if (!getSettings().autoSavePreset) return;
+
+    try {
+        const presetManager = getPresetManager("openai");
+        const currentPreset = presetManager?.getSelectedPresetName();
+        if (presetManager && currentPreset) {
+            await presetManager.savePreset(currentPreset);
+        }
+    } catch (err) {
+        console.warn("[Prompt Module Notes] Failed to auto-save preset:", err);
+    }
+}
+
 async function saveNote(identifier, text) {
     const prompt = findPrompt(identifier);
     if (!prompt) {
-        toastr.error("Không tìm thấy module prompt này trong Preset hiện tại.");
+        toastr.error("Prompt module not found in the active preset.");
         return;
     }
 
@@ -26,24 +62,84 @@ async function saveNote(identifier, text) {
         delete prompt.note;
     }
 
-    // Lưu vào trạng thái hiện tại
-    saveSettingsDebounced();
-
-    // Ghi đè trực tiếp vào file JSON của Preset đang chọn
-    try {
-        const presetManager = getPresetManager("openai");
-        const currentPreset = presetManager?.getSelectedPresetName();
-        if (presetManager && currentPreset) {
-            await presetManager.savePreset(currentPreset);
-        }
-    } catch (err) {
-        console.warn("[Prompt Module Notes] Không thể tự động lưu file preset:", err);
-    }
-
+    await persistToPreset();
     injectButtons();
 }
 
-function openNoteModal(identifier, promptName) {
+function closePopover() {
+    $("#pm-note-popover").remove();
+    $(document).off("mousedown.pmPopover touchstart.pmPopover");
+    $(window).off("resize.pmPopover scroll.pmPopover");
+}
+
+function openPopover(anchorBtn, identifier, promptName) {
+    const existing = document.getElementById("pm-note-popover");
+    if (existing && existing.dataset.identifier === identifier) {
+        closePopover();
+        return;
+    }
+    closePopover();
+
+    const noteText = getNote(identifier);
+    const popover = document.createElement("div");
+    popover.id = "pm-note-popover";
+    popover.dataset.identifier = identifier;
+
+    const body = document.createElement("div");
+    body.className = "pm-popover-body" + (noteText ? "" : " pm-popover-empty");
+    body.textContent = noteText || "No note yet.";
+
+    const footer = document.createElement("div");
+    footer.className = "pm-popover-footer";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "pm-popover-edit-btn";
+    editBtn.title = "Edit note";
+    editBtn.innerHTML = `<i class="fa-solid fa-pen"></i>`;
+    editBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closePopover();
+        openEditModal(identifier, promptName);
+    });
+
+    footer.appendChild(editBtn);
+    popover.appendChild(body);
+    popover.appendChild(footer);
+    document.body.appendChild(popover);
+
+    // Tính vị trí bám sát nút ? và không bị tràn màn hình
+    const rect = anchorBtn.getBoundingClientRect();
+    const popRect = popover.getBoundingClientRect();
+    const margin = 12;
+
+    let top = rect.bottom + 8;
+    if (top + popRect.height > window.innerHeight - margin) {
+        top = Math.max(margin, rect.top - popRect.height - 8);
+    }
+
+    let left = rect.left - popRect.width / 2 + rect.width / 2;
+    if (left < margin) left = margin;
+    if (left + popRect.width > window.innerWidth - margin) {
+        left = window.innerWidth - popRect.width - margin;
+    }
+
+    popover.style.top = `${top}px`;
+    popover.style.left = `${left}px`;
+
+    // Bấm ra ngoài thì đóng popover
+    setTimeout(() => {
+        $(document).on("mousedown.pmPopover touchstart.pmPopover", (e) => {
+            if (!$(e.target).closest("#pm-note-popover, .pm-note-btn").length) {
+                closePopover();
+            }
+        });
+        $(window).on("resize.pmPopover", closePopover);
+    }, 0);
+}
+
+function openEditModal(identifier, promptName) {
     $("#pm-note-modal-overlay").remove();
 
     const currentNote = getNote(identifier);
@@ -55,11 +151,11 @@ function openNoteModal(identifier, promptName) {
                     <span>Note: ${$("<div>").text(promptName).html()}</span>
                     <span id="pm-note-modal-id">ID: ${$("<div>").text(identifier).html()}</span>
                 </div>
-                <textarea id="pm-note-textarea" placeholder="Nhập ghi chú cho module prompt này..."></textarea>
+                <textarea id="pm-note-textarea" placeholder="Write a note for this prompt module..."></textarea>
                 <div id="pm-note-modal-actions">
-                    <button id="pm-note-delete" class="menu_button">Xóa note</button>
-                    <button id="pm-note-cancel" class="menu_button">Đóng</button>
-                    <button id="pm-note-save" class="menu_button">Lưu vào Preset</button>
+                    <button id="pm-note-delete" class="menu_button">Delete</button>
+                    <button id="pm-note-cancel" class="menu_button">Cancel</button>
+                    <button id="pm-note-save" class="menu_button">Save</button>
                 </div>
             </div>
         </div>
@@ -87,7 +183,18 @@ function openNoteModal(identifier, promptName) {
     });
 }
 
+function removeAllButtons() {
+    closePopover();
+    document.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
+}
+
 function injectButtons() {
+    const settings = getSettings();
+    if (!settings.enabled) {
+        removeAllButtons();
+        return;
+    }
+
     const list = document.getElementById("completion_prompt_manager_list");
     if (!list) return;
 
@@ -100,7 +207,15 @@ function injectButtons() {
         const nameContainer = item.querySelector(".completion_prompt_manager_prompt_name");
         if (!nameContainer) return;
 
+        const noteText = getNote(identifier);
+        const hasNote = Boolean(noteText);
         let btn = nameContainer.querySelector(".pm-note-btn");
+
+        if (settings.hideEmpty && !hasNote) {
+            if (btn) btn.remove();
+            return;
+        }
+
         if (!btn) {
             btn = document.createElement("button");
             btn.type = "button";
@@ -113,20 +228,133 @@ function injectButtons() {
                 const clone = nameContainer.cloneNode(true);
                 clone.querySelectorAll(".pm-note-btn").forEach((el) => el.remove());
                 const promptName = clone.textContent.trim() || identifier;
-                openNoteModal(identifier, promptName);
+                openPopover(btn, identifier, promptName);
             });
 
             nameContainer.appendChild(btn);
         }
 
-        const noteText = getNote(identifier);
-        const hasNote = Boolean(noteText);
         btn.classList.toggle("has-note", hasNote);
-        btn.title = hasNote ? noteText : "Thêm ghi chú";
+        btn.title = hasNote ? "View note" : "Add note";
+    });
+}
+
+function addSettingsUI() {
+    const settings = getSettings();
+
+    const html = `
+        <div class="pm-notes-settings">
+            <div class="inline-drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Prompt Module Notes</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <label class="checkbox_label pm-settings-row" for="pm-enable-toggle">
+                        <span>Enable Prompt Module Notes</span>
+                        <input type="checkbox" id="pm-enable-toggle" ${settings.enabled ? "checked" : ""} />
+                    </label>
+                    <label class="checkbox_label pm-settings-row" for="pm-hide-empty-toggle">
+                        <span>Hide empty "?" icons (Read-only mode)</span>
+                        <input type="checkbox" id="pm-hide-empty-toggle" ${settings.hideEmpty ? "checked" : ""} />
+                    </label>
+                    <label class="checkbox_label pm-settings-row" for="pm-autosave-toggle">
+                        <span>Auto-save notes to Preset JSON</span>
+                        <input type="checkbox" id="pm-autosave-toggle" ${settings.autoSavePreset ? "checked" : ""} />
+                    </label>
+                    <div class="pm-settings-actions">
+                        <button id="pm-export-notes" class="menu_button">Export Notes</button>
+                        <button id="pm-import-notes" class="menu_button">Import Notes</button>
+                        <button id="pm-clear-notes" class="menu_button">Clear All</button>
+                        <input type="file" id="pm-import-file" accept=".json" style="display: none;" />
+                    </div>
+                </div>
+            </div>
+        </div>
+    `;
+
+    $("#extensions_settings2").append(html);
+
+    $("#pm-enable-toggle").on("change", function () {
+        getSettings().enabled = this.checked;
+        saveSettingsDebounced();
+        injectButtons();
+    });
+
+    $("#pm-hide-empty-toggle").on("change", function () {
+        getSettings().hideEmpty = this.checked;
+        saveSettingsDebounced();
+        injectButtons();
+    });
+
+    $("#pm-autosave-toggle").on("change", function () {
+        getSettings().autoSavePreset = this.checked;
+        saveSettingsDebounced();
+    });
+
+    $("#pm-export-notes").on("click", () => {
+        if (!Array.isArray(oai_settings?.prompts)) return;
+        const map = {};
+        oai_settings.prompts.forEach((p) => {
+            if (p.identifier && typeof p.note === "string" && p.note.trim()) {
+                map[p.identifier] = p.note;
+            }
+        });
+        const blob = new Blob([JSON.stringify(map, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "preset-module-notes.json";
+        a.click();
+        URL.revokeObjectURL(url);
+    });
+
+    $("#pm-import-notes").on("click", () => $("#pm-import-file").click());
+
+    $("#pm-import-file").on("change", function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+            try {
+                const parsed = JSON.parse(ev.target.result);
+                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                    toastr.error("Invalid JSON format.");
+                    return;
+                }
+                let count = 0;
+                (oai_settings?.prompts || []).forEach((p) => {
+                    if (p.identifier && typeof parsed[p.identifier] === "string") {
+                        p.note = parsed[p.identifier].trim();
+                        count++;
+                    }
+                });
+                await persistToPreset();
+                injectButtons();
+                toastr.success(`Imported notes for ${count} module(s).`);
+            } catch (err) {
+                toastr.error("Failed to parse JSON: " + err.message);
+            }
+        };
+        reader.readAsText(file);
+        $(this).val("");
+    });
+
+    $("#pm-clear-notes").on("click", async () => {
+        if (!confirm("Clear all notes in the current preset?")) return;
+        (oai_settings?.prompts || []).forEach((p) => {
+            delete p.note;
+        });
+        await persistToPreset();
+        injectButtons();
+        toastr.success("Cleared all notes in the current preset.");
     });
 }
 
 jQuery(async () => {
+    getSettings();
+    addSettingsUI();
+
     const observer = new MutationObserver(() => {
         injectButtons();
     });
